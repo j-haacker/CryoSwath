@@ -235,3 +235,18 @@ def test_read_esa_l1b_unions_overlapping_region_outlines(monkeypatch, greenland)
             mask_coherence_gt1=False,
             use_original_noise_estimates=True,
         )
+
+
+@pytest.mark.parametrize("start_azimuth", [0.5, 180.0, 300.0])
+def test_track_azimuth_follows_geodesic_across_bearing_wrap(start_azimuth):
+    n = 200
+    lats, lons, truth = [70.0], [-40.0], [start_azimuth]
+    for _ in range(n - 1):
+        lon, lat, back = l1b.WGS84_ellpsoid.fwd(lons[-1], lats[-1], truth[-1], 330.0)
+        lats.append(lat)
+        lons.append(lon)
+        truth.append((back + 180) % 360)
+    error = (l1b.track_azimuth(np.array(lats), np.array(lons)) - truth + 180) % 360 - 180
+
+    assert np.abs(error[10:-10]).max() < 1e-4
+    assert np.abs(error).max() < 0.1

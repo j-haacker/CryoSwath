@@ -4,6 +4,11 @@ This changelog is intentionally lightweight. It records user-visible changes and
 
 ## Unreleased
 
+- Derive the satellite azimuth from a 21-waveform centred circular moving
+  mean of record headings instead of a cubic fit over the whole L1b file.
+  This follows the local ground track and handles bearings crossing north
+  or south. Existing L1b/L2 caches require reprocessing to benefit.
+
 - Repair only verified invalid/truncated L1b payloads using a validated, atomic
   replacement of the same product; preserve inputs on decoding/ambiguous errors.
 

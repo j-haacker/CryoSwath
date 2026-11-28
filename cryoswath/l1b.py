@@ -163,6 +163,24 @@ def noise_val(vec: ArrayLike) -> float:
     return np.mean(vec)
 
 
+def track_azimuth(lats: np.ndarray, lons: np.ndarray, half_window: int = 10) -> np.ndarray:
+    """Return the ground-track bearing of each record in degrees [0, 360).
+
+    The heading at each record is the geodesic azimuth towards the next
+    record (from the previous one for the last record). The bearing is the
+    circular mean of these headings within a centred window of
+    ``2 * half_window + 1`` records, truncated at the ends of the track.
+    """
+    forward, backward, _ = WGS84_ellpsoid.inv(
+        lats1=lats[:-1], lons1=lons[:-1], lats2=lats[1:], lons2=lons[1:]
+    )
+    headings = xr.DataArray(
+        np.exp(1j * np.deg2rad(np.append(forward, backward[-1] + 180))), dims="record"
+    )
+    summed = headings.rolling(record=2 * half_window + 1, center=True, min_periods=1).sum()
+    return np.rad2deg(np.angle(summed.values)) % 360
+
+
 def read_esa_l1b(
     l1b_filename: str,
     *,
@@ -284,21 +302,8 @@ def read_esa_l1b(
             ds = ds.drop_dims(dim)
     # first: get azimuth bearing from smoothed incremental azimuths.
     # this needs to be done before dropping part of the recording
-    poly3fit_params = np.polyfit(
-        np.arange(len(ds.time_20_ku) - 1),
-        WGS84_ellpsoid.inv(
-            lats1=ds.lat_20_ku[:-1],
-            lons1=ds.lon_20_ku[:-1],
-            lats2=ds.lat_20_ku[1:],
-            lons2=ds.lon_20_ku[1:],
-        )[0],
-        3,
-    )
     ds = ds.assign(
-        azimuth=(
-            "time_20_ku",
-            np.poly1d(poly3fit_params)(np.arange(len(ds.time_20_ku) - 0.5)) % 360,
-        )
+        azimuth=("time_20_ku", track_azimuth(ds.lat_20_ku.values, ds.lon_20_ku.values))
     )
     ds["power_waveform_20_ku"] = (
         ds.pwr_waveform_20_ku * ds.echo_scale_factor_20_ku * 2**ds.echo_scale_pwr_20_ku
