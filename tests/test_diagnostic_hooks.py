@@ -212,3 +212,15 @@ def test_timeseries_from_gridded_emits_result_and_writes_no_debug_png(
     assert events[0][1]["results"].equals(results)
     assert not list(tmp_path.glob("tmp__quick_view_elev_ts_with_unc__*.png"))
     assert capsys.readouterr().out == ""
+
+
+def test_timeseries_from_gridded_correlation_length():
+    ds = _timeseries_dataset().isel(x=[0, 1, 2, 3] * 2, y=[0, 1, 2, 3] * 2)
+    ds = ds.assign_coords(x=np.arange(8) * 500.0, y=np.arange(8) * 500.0)
+
+    default = l4.timeseries_from_gridded(ds.copy())
+    explicit = l4.timeseries_from_gridded(ds.copy(), correlation_length=2000)
+    shorter = l4.timeseries_from_gridded(ds.copy(), correlation_length=500)
+
+    assert default.equals(explicit)
+    assert (shorter.uncertainty < default.uncertainty).all()

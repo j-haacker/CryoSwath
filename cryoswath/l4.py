@@ -35,6 +35,7 @@ import xarray as xr
 from statsmodels.tsa.seasonal import seasonal_decompose
 
 from cryoswath import misc
+from cryoswath.l3 import _infer_l3_spatial_res_meter
 from cryoswath.misc import (
     _norm_isf_25,
     discard_frontal_retreat_zone,
@@ -1279,6 +1280,7 @@ def timeseries_from_gridded(
     ds: xr.Dataset,
     void_err_type: Literal["confidence", "prediction"] = "prediction",
     diagnostic_hook: Callable[[str, dict[str, Any]], Any] | None = None,
+    correlation_length: float = 2000,
 ) -> pd.DataFrame:
     """Calculates uncertainties of average elevation
 
@@ -1311,6 +1313,11 @@ def timeseries_from_gridded(
             errors for filled voids. Defaults to "prediction".
         diagnostic_hook (Callable, optional): Opt-in hook called with
             diagnostic event names and payloads.
+        correlation_length (float): Spatial correlation length in meter
+            for observed cells. Errors are summed arithmetically within
+            square patches of this side length (rounded to whole grid
+            cells, at least one) and in quadrature across patches.
+            Defaults to 2000.
 
     Returns:
         pd.DataFrame: DataFrame with columns "elevation" and
@@ -1324,11 +1331,12 @@ def timeseries_from_gridded(
 
     # add large error value where no observations are available at all
     ds["_iqr"] = xr.where(ds.filled_flag != -2, ds._iqr, 50)
+    patch = max(1, round(correlation_length / _infer_l3_spatial_res_meter(ds)))
 
     if void_err_type == "confidence":
         da = ds._iqr.where(ds.filled_flag.isin([0, 1]))
         _coarsened = da.coarsen(
-            {"x": 4, "y": 4},
+            {"x": patch, "y": patch},
             boundary="pad",
         )
         _weights = _coarsened.count()
@@ -1396,7 +1404,7 @@ def timeseries_from_gridded(
         ).to_series()
     else:
         _coarsened = ds._iqr.coarsen(
-            {"x": 4, "y": 4},
+            {"x": patch, "y": patch},
             boundary="pad",
         )
         _weights = _coarsened.count()
