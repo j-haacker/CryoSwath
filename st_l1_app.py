@@ -7,6 +7,7 @@ from cryoswath.l1b import (
     to_l2,
 )
 from cryoswath.gis import buffer_4326_shp
+from cryoswath.l2 import limit_filter
 from cryoswath.misc import download_dem
 from cryoswath.test_plots.waveform import dem_transect
 import geopandas as gpd
@@ -72,6 +73,8 @@ with st.form(key="input"):
     left, right = st.columns(2)
     left.slider("Smoothing window extent", 0, 50, 21, 1, key="window")
     right.slider("Smoothing standard deviation", 0.0, 10.0, 5.0, 0.1, key="std")
+    st.slider("Max. elevation difference to DEM (m)", 0, 500, 150, 10, key="max_elev_diff",
+              help="Samples deviating more are excluded, as in regular processing (150 m). Set 0 to disable.")
     st.form_submit_button("Process")
 # print(list(ds.data_vars.keys()))
 px = 1/plt.rcParams['figure.dpi']  # pixel in inches
@@ -93,6 +96,12 @@ try:
 except Exception as err:
     st.error(f"Processing failed: {err}")
     st.stop()
+# post-processing outside the cache: don't mutate the cached objects
+result = limit_filter(result, "h_diff", st.session_state.max_elev_diff)
+if st.session_state.max_elev_diff > 0:
+    selected_diff = ds.xph_elev_diffs.where(ds.phase_wrap_factor == ds.ph_idx)
+    ds = ds.assign(exclude_mask=ds.exclude_mask | (
+        abs(selected_diff) >= st.session_state.max_elev_diff).any("phase_wrap_factor"))
 dem_transect(
     ds,
     ax=ax,
