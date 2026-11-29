@@ -19,7 +19,21 @@ import streamlit.components.v1 as components
 @st.cache_resource()
 def _process(coh, pwr, poca_upper, swath_start_window, smooth):
     if not Path("CS_LTA__SIR_SIN_1B_20191206T003639_20191206T003855_E001.nc").exists():
-        response = requests.get("https://science-pds.cryosat.esa.int/?do=download&file=Cry0Sat2_data%2FSIR_SIN_L1%2F2019%2F12%2FCS_LTA__SIR_SIN_1B_20191206T003639_20191206T003855_E001.nc")
+        token = requests.post(
+            "https://iam.maap.eo.esa.int/realms/esa-maap/protocol/openid-connect/token",
+            data={
+                "client_id": "offline-token",
+                "client_secret": "p1eL7uonXs6MDxtGbgKdPVRAmnGxHpVE",  # public MAAP client
+                "grant_type": "refresh_token",
+                "refresh_token": st.secrets["ESA_MAAP_OFFLINE_TOKEN"],
+                "scope": "offline_access openid",
+            },
+        )
+        token.raise_for_status()
+        response = requests.get(
+            "https://catalog.maap.eo.esa.int/data/cryosat-pdgs-01/CRYOSAT/SIR_SIN_1B/E001/2019/12/06/CS_LTA__SIR_SIN_1B_20191206T003639_20191206T003855_E001/CS_LTA__SIR_SIN_1B_20191206T003639_20191206T003855_E001/CS_LTA__SIR_SIN_1B_20191206T003639_20191206T003855_E001.nc",
+            headers={"Authorization": f"Bearer {token.json()['access_token']}"},
+        )
         if response.status_code != 200:
             raise Exception(f"Failed to get track. Code {response.status_code}.")
         with open("CS_LTA__SIR_SIN_1B_20191206T003639_20191206T003855_E001.nc", "wb") as f:
