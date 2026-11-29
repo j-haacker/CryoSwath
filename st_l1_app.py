@@ -1,54 +1,26 @@
 """CryoSat L1b to L2 processing tutorial."""
 
-from st_l1_aux import (
+from cryoswath.l1b import (
     append_ambiguous_reference_elevation,
     append_best_fit_phase_index,
-    dem_path,
-    dem_transect,
-    download_dem,
-    read_esa_l1b,
+    from_id,
     to_l2,
 )
+from cryoswath.misc import dem_path
+from cryoswath.test_plots.waveform import dem_transect
 import matplotlib.pyplot as plt
 import mpld3
-from pathlib import Path
-import requests
 import streamlit as st
 import streamlit.components.v1 as components
 
-
-@st.cache_resource()
-def _download_inputs():
-    if not Path("CS_LTA__SIR_SIN_1B_20191206T003639_20191206T003855_E001.nc").exists():
-        token = requests.post(
-            "https://iam.maap.eo.esa.int/realms/esa-maap/protocol/openid-connect/token",
-            data={
-                "client_id": "offline-token",
-                "client_secret": "p1eL7uonXs6MDxtGbgKdPVRAmnGxHpVE",  # public MAAP client
-                "grant_type": "refresh_token",
-                "refresh_token": st.secrets["ESA_MAAP_OFFLINE_TOKEN"],
-                "scope": "offline_access openid",
-            },
-        )
-        token.raise_for_status()
-        response = requests.get(
-            "https://catalog.maap.eo.esa.int/data/cryosat-pdgs-01/CRYOSAT/SIR_SIN_1B/E001/2019/12/06/CS_LTA__SIR_SIN_1B_20191206T003639_20191206T003855_E001/CS_LTA__SIR_SIN_1B_20191206T003639_20191206T003855_E001/CS_LTA__SIR_SIN_1B_20191206T003639_20191206T003855_E001.nc",
-            headers={"Authorization": f"Bearer {token.json()['access_token']}"},
-        )
-        if response.status_code != 200:
-            raise Exception(f"Failed to get track. Code {response.status_code}.")
-        with open("CS_LTA__SIR_SIN_1B_20191206T003639_20191206T003855_E001.nc", "wb") as f:
-            f.write(response.content)
-    if not (dem_path / "arcticdem-mosaics-v4.1-32m.zarr").exists():
-        download_dem((586700.0, -2197200.0, 694900.0, -2138600.0), crs=3413)
+DEM = "arcticdem-mosaics-v4.1-32m_100m-mean.zarr"
 
 
 @st.cache_resource(max_entries=20)
 def _process(coh, pwr, poca_upper, swath_start_window, smooth):
-    _download_inputs()
     ds = (
-        read_esa_l1b(
-            "CS_LTA__SIR_SIN_1B_20191206T003639_20191206T003855_E001.nc",
+        from_id(  # downloads the track via ESA MAAP (ESA_MAAP_OFFLINE_TOKEN) if missing
+            "2019-12-06T00:36:39",
             drop_outside=False,
             waveform_selection=585,
             coherence_threshold=coh,
@@ -56,7 +28,9 @@ def _process(coh, pwr, poca_upper, swath_start_window, smooth):
             smooth_phase_difference=smooth,
             swath_start_kwargs={"poca_upper": poca_upper, "swath_start_window": swath_start_window}
         )
-        .pipe(append_ambiguous_reference_elevation, "arcticdem-mosaics-v4.1-32m.zarr")
+        # Passing None lets cryoswath download the DEM around the track. Once the store
+        # exists, name it to skip that step: it re-reprojects all tiles on every call.
+        .pipe(append_ambiguous_reference_elevation, DEM if (dem_path / DEM).exists() else None)
         .pipe(append_best_fit_phase_index)
     )
     result = to_l2(ds, retain_vars={"xph_dists": "off_nadir", "ph_diff_waveform_20_ku": "ph_diff"})
@@ -102,7 +76,12 @@ ds, result = _process(
     if st.session_state.window == 0 or st.session_state.std == 0
     else {"window_extent": st.session_state.window, "std": st.session_state.std},
 )
-dem_transect(ds, ax=ax, selected_phase_only=not st.session_state.show_other)
+dem_transect(
+    ds,
+    ax=ax,
+    selected_phase_only=not st.session_state.show_other,
+    dem_file_name_or_path=DEM,
+)
 # result = to_l2(ds, out_vars={"xph_elevs": "height", "xph_dists": "off_nadir"})
 plt.xlim(result.off_nadir.min() - 2_000, result.off_nadir.max() + 2_000)
 plt.ylim(result.height.min() - 25, result.height.max() + 25)
