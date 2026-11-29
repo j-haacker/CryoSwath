@@ -208,7 +208,7 @@ def read_esa_l1b(
     drop_outside: float = 30_000,
     coherence_threshold: float = 0.6,
     power_threshold: tuple = ("snr", 10),
-    smooth_phase_difference: bool = True,
+    smooth_phase_difference: bool | dict = True,
     use_original_noise_estimates: bool = False,
     dem_file_name_or_path: str | None = None,
     swath_start_kwargs: dict = {},
@@ -245,6 +245,13 @@ def read_esa_l1b(
         power_threshold (tuple, optional): Similar to the coherence
             threshold, but does not affect swath start or POCA
             retrieval. Defaults to ("snr", 10).
+
+        smooth_phase_difference (bool | dict, optional): Use the low-pass
+            filtered phase difference. A dict is passed as keyword
+            arguments to :func:`append_smoothed_complex_phase`; these
+            settings are also used for phase jump and outlier detection.
+            If False, the raw phase difference is used, while jump and
+            outlier detection use the default filter. Defaults to True.
     """
     # ! tbi customize or drop misleading attributes of xr.Dataset
     # currently only originally named CryoSat-2 SARIn files implemented
@@ -458,18 +465,19 @@ def read_esa_l1b(
     if len(ds.time_20_ku) > 0:
         # find and store POCAs and swath-starts
         ds = append_poca_and_swath_idxs(ds, **swath_start_kwargs)
-        ds = append_smoothed_complex_phase(ds)
+        # The smoothed phase also drives phase jump and outlier detection.
+        ds = append_smoothed_complex_phase(
+            ds,
+            **(
+                smooth_phase_difference
+                if isinstance(smooth_phase_difference, dict)
+                else {}
+            ),
+        )
         if smooth_phase_difference:
             ds["ph_diff"] = ds.ph_diff.where(
                 ds.ph_diff_complex_smoothed.isnull(),
-                xr.apply_ufunc(np.angle, ds.ph_diff_complex_smoothed)
-                if not isinstance(smooth_phase_difference, dict)
-                else xr.apply_ufunc(
-                    np.angle,
-                    ds.pipe(
-                        append_smoothed_complex_phase, **smooth_phase_difference
-                    ).ph_diff_complex_smoothed,
-                ),
+                xr.apply_ufunc(np.angle, ds.ph_diff_complex_smoothed),
             )
         else:
             # always use lowpass-filtered phase difference at POCA
@@ -578,10 +586,15 @@ def append_best_fit_phase_index(ds, best_column: callable = None) -> xr.Dataset:
     if best_column is None:
 
         def best_column(elev_diff):
-            return np.argmin(
-                np.abs(np.median(elev_diff, axis=0)) ** 2
-                + median_abs_deviation(elev_diff, axis=0) ** 2
-            )
+            # Ignore candidates without reference elevation (DEM voids);
+            # NaN costs would otherwise win the argmin.
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")  # all-NaN candidates
+                cost = (
+                    np.abs(np.nanmedian(elev_diff, axis=0)) ** 2
+                    + median_abs_deviation(elev_diff, axis=0, nan_policy="omit") ** 2
+                )
+            return np.argmin(np.where(np.isnan(cost), np.inf, cost))
 
     def find_group_ph_idx(elev_diff, group_ids):
         out = np.zeros_like(group_ids)

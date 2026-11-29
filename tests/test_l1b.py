@@ -128,6 +128,33 @@ def test_to_l2_omits_samples_without_a_valid_phase_candidate(monkeypatch):
         assert data.xph_elevs.notnull().sum() == 1
 
 
+def test_best_fit_phase_index_ignores_reference_voids():
+    phase_wrap_factor = np.arange(-3, 4)
+    n_samples = 10
+    # candidate 0 fits; the others are off by 1000 m per wrap factor
+    elev_diffs = np.tile(1000.0 * phase_wrap_factor, (1, n_samples, 1))
+    # DEM voids under the outermost candidate of some samples
+    elev_diffs[0, :3, -1] = np.nan
+    ds = xr.Dataset(
+        data_vars={
+            "xph_elev_diffs": (
+                ("time_20_ku", "ns_20_ku", "phase_wrap_factor"),
+                elev_diffs,
+            ),
+            "group_id": (("time_20_ku", "ns_20_ku"), np.ones((1, n_samples))),
+        },
+        coords={
+            "time_20_ku": [0],
+            "ns_20_ku": np.arange(n_samples),
+            "phase_wrap_factor": phase_wrap_factor,
+        },
+    )
+
+    processed = l1b.append_best_fit_phase_index(ds)
+
+    assert (processed.ph_idx == 0).all()
+
+
 def test_dem_transect_samples_partial_xarray_dem(monkeypatch):
     dem = xr.DataArray(
         np.full((3, 3), 100.0),
