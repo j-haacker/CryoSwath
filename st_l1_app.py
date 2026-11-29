@@ -6,35 +6,41 @@ from cryoswath.l1b import (
     from_id,
     to_l2,
 )
-from cryoswath.misc import dem_path
+from cryoswath.gis import buffer_4326_shp
+from cryoswath.misc import download_dem
 from cryoswath.test_plots.waveform import dem_transect
+import geopandas as gpd
 import matplotlib.pyplot as plt
 import mpld3
+import shapely
 import streamlit as st
 import streamlit.components.v1 as components
 
-DEM = "arcticdem-mosaics-v4.1-32m_100m-mean.zarr"
+
+@st.cache_resource(max_entries=20)
+def _provision_dem(lat, lon):
+    """Download DEM tiles around the waveform once; return the store name."""
+    # Upstream re-reprojects all intersecting tiles on every call, so cache per location.
+    if -60 < lat < 50:
+        st.warning("This waveform lies outside ArcticDEM/REMA coverage; the DEM lookup will likely fail.")
+    return download_dem(gpd.GeoSeries([buffer_4326_shp(shapely.Point(lon, lat), 30_000)], crs=4326)).name
 
 
 @st.cache_resource(max_entries=20)
-def _process(coh, pwr, poca_upper, swath_start_window, smooth):
-    ds = (
-        from_id(  # downloads the track via ESA MAAP (ESA_MAAP_OFFLINE_TOKEN) if missing
-            "2019-12-06T00:36:39",
-            drop_outside=False,
-            waveform_selection=585,
-            coherence_threshold=coh,
-            power_threshold=("snr", pwr),
-            smooth_phase_difference=smooth,
-            swath_start_kwargs={"poca_upper": poca_upper, "swath_start_window": swath_start_window}
-        )
-        # Passing None lets cryoswath download the DEM around the track. Once the store
-        # exists, name it to skip that step: it re-reprojects all tiles on every call.
-        .pipe(append_ambiguous_reference_elevation, DEM if (dem_path / DEM).exists() else None)
-        .pipe(append_best_fit_phase_index)
+def _process(track_id, waveform, coh, pwr, poca_upper, swath_start_window, smooth):
+    ds = from_id(  # downloads the track via ESA MAAP (ESA_MAAP_OFFLINE_TOKEN) if missing
+        track_id,
+        drop_outside=False,
+        waveform_selection=waveform,
+        coherence_threshold=coh,
+        power_threshold=("snr", pwr),
+        smooth_phase_difference=smooth,
+        swath_start_kwargs={"poca_upper": poca_upper, "swath_start_window": swath_start_window}
     )
+    dem = _provision_dem(ds.lat_20_ku.item(), ds.lon_20_ku.item())
+    ds = ds.pipe(append_ambiguous_reference_elevation, dem).pipe(append_best_fit_phase_index)
     result = to_l2(ds, retain_vars={"xph_dists": "off_nadir", "ph_diff_waveform_20_ku": "ph_diff"})
-    return ds, result
+    return ds, result, dem
 
 
 st.markdown("""
@@ -52,6 +58,11 @@ solved, cannot be made here. Please file GitHub issues to request
 features.
 """)
 with st.form(key="input"):
+    left, right = st.columns(2)
+    left.text_input("Track ID", "2019-12-06T00:36:39", key="track_id",
+                    help="Start time of the CryoSat-2 SARIn L1b file, e.g. 2019-12-06T00:36:39 for CS_..._20191206T003639_...")
+    right.number_input("Waveform index", min_value=0, value=585, step=1, key="waveform",
+                       help="Index of the 20 Hz waveform within the track")
     st.slider("Coherence threshold", 0.0, 1.0, 0.6, 0.01, key="coh")
     st.slider("Power threshold (signal to noise ratio)", 0, 100, 10, 1, key="pwr")
     left, mid, right = st.columns(3)
@@ -66,21 +77,27 @@ with st.form(key="input"):
 px = 1/plt.rcParams['figure.dpi']  # pixel in inches
 fig, ax = plt.subplots(figsize=(720*px, 540*px))
 st.toggle("Show all possible solutions", help="Activate and zoom out to see ambiguous solutions", key="show_other")
-ds, result = _process(
-    st.session_state.coh,
-    st.session_state.pwr,
-    st.session_state.poca_upper,
-    (0, -1) if st.session_state.start_range < 0
-    else (st.session_state.start_lower, st.session_state.start_range),
-    False
-    if st.session_state.window == 0 or st.session_state.std == 0
-    else {"window_extent": st.session_state.window, "std": st.session_state.std},
-)
+try:
+    ds, result, dem = _process(
+        st.session_state.track_id,
+        st.session_state.waveform,
+        st.session_state.coh,
+        st.session_state.pwr,
+        st.session_state.poca_upper,
+        (0, -1) if st.session_state.start_range < 0
+        else (st.session_state.start_lower, st.session_state.start_range),
+        False
+        if st.session_state.window == 0 or st.session_state.std == 0
+        else {"window_extent": st.session_state.window, "std": st.session_state.std},
+    )
+except Exception as err:
+    st.error(f"Processing failed: {err}")
+    st.stop()
 dem_transect(
     ds,
     ax=ax,
     selected_phase_only=not st.session_state.show_other,
-    dem_file_name_or_path=DEM,
+    dem_file_name_or_path=dem,
 )
 # result = to_l2(ds, out_vars={"xph_elevs": "height", "xph_dists": "off_nadir"})
 plt.xlim(result.off_nadir.min() - 2_000, result.off_nadir.max() + 2_000)
