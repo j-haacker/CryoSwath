@@ -343,8 +343,9 @@ def download_dem(bounds, *, crs=3413, provider: Literal["PGC"] = "PGC"):
     if provider == "PGC":
         catalog = Client.open("https://stac.pgc.umn.edu/api/v1/")
         collections = catalog.collection_search(q="((arcticdem AND v4+1) OR (rema AND v2)) AND 32m").collections()
-        # transforming collection extent is difficult, maybe the code behind rioxr transform_bounds helps
-        limits = {"x": (-3_500_000, 3_500_000), "y": (-3_500_000, 3_500_000)}
+        # Limit the store grid to the requested bounds (100 m aligned) to keep memory small.
+        x0, y0, x1, y1 = Transformer.from_crs(crs, 3413, always_xy=True).transform_bounds(*bounds)
+        limits = {"x": (x0 // 100 * 100, -(-x1 // 100) * 100), "y": (y0 // 100 * 100, -(-y1 // 100) * 100)}
 
     items = list(catalog.search(
         collections=[coll.id for coll in collections],
@@ -375,6 +376,8 @@ def download_dem(bounds, *, crs=3413, provider: Literal["PGC"] = "PGC"):
         ds = xr.open_dataset(item, engine="stac", epsg=3413).squeeze()
         x0, y0, x1, y1 = ds.rio.bounds()
         excerpt = parent.pipe(sel_chunk_range, x=[x0, x1], y=[y0, y1]).load()
+        if 0 in excerpt.sizes.values():  # tile only touches the WGS84 search bbox
+            continue
         add = ds.map(lambda da: da.rio.reproject_match(excerpt, resampling=Resampling.average).astype(da.attrs["data_type"]))
         add = add.map(_mask_nodata)
         add = add.map(lambda da: da.fillna(excerpt[da.name]))

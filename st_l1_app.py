@@ -3,6 +3,7 @@
 from st_l1_aux import (
     append_ambiguous_reference_elevation,
     append_best_fit_phase_index,
+    dem_path,
     dem_transect,
     download_dem,
     read_esa_l1b,
@@ -17,7 +18,7 @@ import streamlit.components.v1 as components
 
 
 @st.cache_resource()
-def _process(coh, pwr, poca_upper, swath_start_window, smooth):
+def _download_inputs():
     if not Path("CS_LTA__SIR_SIN_1B_20191206T003639_20191206T003855_E001.nc").exists():
         token = requests.post(
             "https://iam.maap.eo.esa.int/realms/esa-maap/protocol/openid-connect/token",
@@ -38,8 +39,13 @@ def _process(coh, pwr, poca_upper, swath_start_window, smooth):
             raise Exception(f"Failed to get track. Code {response.status_code}.")
         with open("CS_LTA__SIR_SIN_1B_20191206T003639_20191206T003855_E001.nc", "wb") as f:
             f.write(response.content)
-    if not Path("arcticdem-mosaics-v4.1-32m.zarr").exists():
+    if not (dem_path / "arcticdem-mosaics-v4.1-32m.zarr").exists():
         download_dem((586700.0, -2197200.0, 694900.0, -2138600.0), crs=3413)
+
+
+@st.cache_resource(max_entries=20)
+def _process(coh, pwr, poca_upper, swath_start_window, smooth):
+    _download_inputs()
     ds = (
         read_esa_l1b(
             "CS_LTA__SIR_SIN_1B_20191206T003639_20191206T003855_E001.nc",
